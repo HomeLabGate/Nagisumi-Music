@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="playback_server_unreachable">Can\'t reach the server</string>
+    <string name="playback_song_failed">Can\'t play this song</string>
+    <string name="playback_hold_speed">2×</string>
+</resources>
