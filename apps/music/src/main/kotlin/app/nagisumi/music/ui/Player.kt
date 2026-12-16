@@ -198,22 +198,26 @@ fun PlayerScreen(onBack: () -> Unit) {
 private fun QueueSheet(onDismiss: () -> Unit) {
     val c = LocalContainer.current
     val state by c.music.state.collectAsStateWithLifecycle()
-    val songs by remember(state.queue) { kotlinx.coroutines.flow.flow { emit(state.queue.mapNotNull { c.library.itemNow(it) }) } }.collectAsStateWithLifecycle(emptyList())
+    val songs by remember(c.library) { c.library.rawPlaylistSongs() }
+        .collectAsStateWithLifecycle(emptyList())
+    val byId = remember(songs) { songs.associateBy { it.id } }
     GlassSheet(onDismiss) { _ ->
         SheetTitle(stringResource(R.string.music_queue_count, state.queue.size))
+        Text(stringResource(R.string.music_live_queue_subtitle), color = NgColors.TextSecondary)
         LazyColumn(Modifier.fillMaxWidth().height(NgSpace.xxl * 13), state = rememberLazyListState(initialFirstVisibleItemIndex = state.index.coerceAtLeast(0))) {
-            itemsIndexed(songs, key = { i, m -> "$i-${m.id}" }) { i, m ->
+            itemsIndexed(state.queue, key = { i, mediaId -> "$i-$mediaId" }) { i, mediaId ->
+                val m = byId[mediaId]
                 Row(
-                    Modifier.fillMaxWidth().clip(NgRadius.Small).clickable { c.music.skipTo(i) }.padding(vertical = 6.dp),
+                    Modifier.fillMaxWidth().clip(NgRadius.Small).clickable(enabled = m != null) { c.music.skipTo(i) }.padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    MediaThumb(m, Modifier.size(40.dp).clip(NgRadius.Small))
+                    if (m != null) MediaThumb(m, Modifier.size(40.dp).clip(NgRadius.Small))
                     Column(Modifier.weight(1f).padding(horizontal = NgSpace.m)) {
-                        Text(m.songTitle, color = if (i == state.index) NgColors.TextPrimary else NgColors.TextSecondary, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(m.songSubtitle, color = NgColors.TextTertiary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(m?.songTitle ?: stringResource(R.string.music_playlist_missing), color = if (i == state.index) NgColors.TextPrimary else NgColors.TextSecondary, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(m?.songSubtitle.orEmpty(), color = NgColors.TextTertiary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     IconButton(onClick = { c.music.move(i, i - 1) }, enabled = i > 0) { Icon(Icons.Outlined.KeyboardArrowUp, stringResource(R.string.music_move_up), tint = NgColors.TextSecondary) }
-                    IconButton(onClick = { c.music.move(i, i + 1) }, enabled = i < songs.lastIndex) { Icon(Icons.Outlined.KeyboardArrowDown, stringResource(R.string.music_move_down), tint = NgColors.TextSecondary) }
+                    IconButton(onClick = { c.music.move(i, i + 1) }, enabled = i < state.queue.lastIndex) { Icon(Icons.Outlined.KeyboardArrowDown, stringResource(R.string.music_move_down), tint = NgColors.TextSecondary) }
                     IconButton(onClick = { c.music.remove(i) }) { Icon(Icons.Outlined.Close, stringResource(R.string.music_remove), tint = NgColors.TextSecondary) }
                 }
             }

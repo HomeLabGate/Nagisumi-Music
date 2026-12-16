@@ -4,6 +4,7 @@ package app.nagisumi.music.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -18,6 +19,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -34,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.Album
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Folder
@@ -50,7 +54,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +67,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -80,7 +89,10 @@ import app.nagisumi.core.design.components.collapsedState
 import app.nagisumi.core.design.components.rememberHaptics
 import app.nagisumi.core.design.theme.NgColors
 import app.nagisumi.core.design.theme.NgSpace
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 
 /** What a song list shows. Encoded in the `music/{kind}?arg=` route. */
@@ -141,13 +153,64 @@ fun MusicScreen(
     var tab by rememberSaveable { mutableStateOf(MusicTab.SONGS) }
     var query by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
-    val songs by remember(repo, query) { if (query.isBlank()) repo.songs(false) else repo.searchSongs(query, false) }.collectAsStateWithLifecycle(emptyList())
-    val artists by remember(repo) { repo.artists(false) }.collectAsStateWithLifecycle(emptyList())
-    val albums by remember(repo) { repo.albums(false) }.collectAsStateWithLifecycle(emptyList())
-    val folders by remember(repo) { repo.musicFolders(false) }.collectAsStateWithLifecycle(emptyList())
-    val playlists by remember(repo) { repo.playlists(false) }.collectAsStateWithLifecycle(emptyList())
-    val list = rememberLazyListState()
+    val browseListStates = MusicTab.entries.map { entry -> key(entry) { rememberLazyListState() } }
+    val searchListState = rememberLazyListState()
+    val activeTab = if (searching) MusicTab.SONGS else tab
+    val list = if (searching) searchListState else browseListStates[tab.ordinal]
     val collapsed by list.collapsedState()
+    val term = query.trim()
+    val songs = if (activeTab == MusicTab.SONGS) {
+        if (searching) {
+            if (term.isEmpty()) emptyList() else key(term) {
+                val results: List<MediaEntity>? by remember(repo, term) {
+                    flow {
+                        delay(150)
+                        emitAll(repo.searchSongs(term, false))
+                    }
+                }.collectAsStateWithLifecycle(initialValue = null)
+                results
+            }
+        } else {
+            val rows: List<MediaEntity>? by remember(repo) { repo.songs(false) }
+                .collectAsStateWithLifecycle(initialValue = null)
+            rows
+        }
+    } else null
+    val artists = if (activeTab == MusicTab.ARTISTS) {
+        val rows by remember(repo) { repo.artists(false) }.collectAsStateWithLifecycle(initialValue = null)
+        rows
+    } else null
+    val albums = if (activeTab == MusicTab.ALBUMS) {
+        val rows by remember(repo) { repo.albums(false) }.collectAsStateWithLifecycle(initialValue = null)
+        rows
+    } else null
+    val folders = if (activeTab == MusicTab.FOLDERS) {
+        val rows by remember(repo) { repo.musicFolders(false) }.collectAsStateWithLifecycle(initialValue = null)
+        rows
+    } else null
+    val playlists = if (activeTab == MusicTab.PLAYLISTS) {
+        val rows by remember(container.playlists) { container.playlists.lists() }.collectAsStateWithLifecycle(initialValue = null)
+        rows
+    } else null
+    val resultCount = when (activeTab) {
+        MusicTab.SONGS -> songs?.size
+        MusicTab.ARTISTS -> artists?.size
+        MusicTab.ALBUMS -> albums?.size
+        MusicTab.FOLDERS -> folders?.size
+        MusicTab.PLAYLISTS -> playlists?.size
+    }
+    val focus = remember { FocusRequester() }
+    fun closeSearch() {
+        searching = false
+        query = ""
+    }
+    fun selectTab(next: MusicTab) {
+        closeSearch()
+        tab = next
+    }
+    BackHandler(enabled = searching) { closeSearch() }
+    LaunchedEffect(searching) { if (searching) focus.requestFocus() }
+    LaunchedEffect(searching, term) { if (searching) searchListState.scrollToItem(0) }
     var actions by remember { mutableStateOf<MediaEntity?>(null) }
     val notify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     fun play(items: List<MediaEntity>, index: Int, shuffle: Boolean = false) {
@@ -159,77 +222,123 @@ fun MusicScreen(
 
     GlassScreen(
         title = stringResource(R.string.music_music),
-        collapsed = collapsed,
-        onSettings = onOpenAbout,
+        collapsed = searching || collapsed,
+        onBack = if (searching) ::closeSearch else null,
+        onSettings = if (searching) null else onOpenAbout,
         actions = {
-            IconButton(onClick = onAddFolder) {
-                Icon(Icons.Outlined.Folder, stringResource(R.string.music_add_music_folder), tint = NgColors.TextPrimary)
+            if (!searching) {
+                IconButton(onClick = onAddFolder) {
+                    Icon(Icons.Outlined.Folder, stringResource(R.string.music_add_music_folder), tint = NgColors.TextPrimary)
+                }
+                IconButton(onClick = { searching = true }) {
+                    Icon(Icons.Outlined.Search, stringResource(R.string.music_search_songs), tint = NgColors.TextPrimary)
+                }
             }
-            IconButton(onClick = { tab = MusicTab.SONGS; searching = !searching; if (!searching) query = "" }) { Icon(Icons.Outlined.Search, stringResource(R.string.music_search_songs), tint = NgColors.TextPrimary) }
         },
     ) { mod ->
-        LazyColumn(
-            modifier = mod.swipeTabs(MusicTab.entries.size, tab.ordinal) { tab = MusicTab.entries[it] },
-            state = list,
-            contentPadding = PaddingValues(
-                start = NgSpace.m, end = NgSpace.m,
-                bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + FloatingNavReserve + NgSpace.xxl * 2,
-            ),
-            verticalArrangement = Arrangement.spacedBy(NgSpace.xs / 2),
-        ) {
-            item { LargeTitle(stringResource(R.string.music_music), horizontalPadding = NgSpace.s) }
+        Column(if (searching) mod.imePadding() else mod) {
             if (searching) {
-                item {
-                    OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text(stringResource(R.string.music_songs_artists_albums)) },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = NgSpace.s, vertical = NgSpace.s))
-                }
-            }
-            item {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = NgSpace.s, vertical = NgSpace.s), horizontalArrangement = Arrangement.spacedBy(NgSpace.s)) {
-                    MusicTab.entries.forEach { t -> GlassPill(stringResource(t.label), selected = t == tab, onClick = { tab = t }) }
-                }
-            }
-            val s = songs
-            if (s.isEmpty() && query.isBlank() && tab != MusicTab.PLAYLISTS) {
-                item {
-                    EmptyState(Icons.Outlined.LibraryMusic, stringResource(R.string.music_no_music_yet),
-                        stringResource(R.string.music_choose_a_folder_to_add_songs_to_your_library)) {
-                        GlassPill(stringResource(R.string.music_add_music_folder), selected = true, onClick = onAddFolder)
-                    }
-                }
-            } else when (tab) {
-                MusicTab.SONGS -> {
-                    if (s.isNotEmpty()) item {
-                        Row(Modifier.padding(horizontal = NgSpace.s, vertical = NgSpace.s), horizontalArrangement = Arrangement.spacedBy(NgSpace.s)) {
-                            GlassPill(stringResource(R.string.music_play), selected = true, icon = Icons.Outlined.PlayArrow, onClick = { play(s, 0) })
-                            GlassPill(stringResource(R.string.music_shuffle), selected = false, icon = Icons.Outlined.Shuffle, onClick = { play(s, 0, shuffle = true) })
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.music_search_songs)) },
+                    supportingText = { Text(stringResource(R.string.music_search_song_scope)) },
+                    trailingIcon = if (query.isEmpty()) null else {
+                        {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Outlined.Close, stringResource(R.string.music_clear_search))
+                            }
                         }
+                    },
+                    modifier = Modifier.fillMaxWidth().statusBarsPadding()
+                        .padding(start = NgSpace.m, end = NgSpace.m, top = 64.dp)
+                        .focusRequester(focus),
+                )
+                MusicTabs(activeTab, ::selectTab)
+            }
+            // Do not measure a restored list against empty placeholder data while its flow starts.
+            if (!searching && resultCount == null) {
+                LargeTitle(stringResource(R.string.music_music), horizontalPadding = NgSpace.m)
+                MusicTabs(tab, ::selectTab)
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f)
+                        .swipeTabs(MusicTab.entries.size, activeTab.ordinal) { selectTab(MusicTab.entries[it]) },
+                    state = list,
+                    contentPadding = PaddingValues(
+                        start = NgSpace.m, end = NgSpace.m,
+                        bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + FloatingNavReserve + NgSpace.xxl * 2,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(NgSpace.xs / 2),
+                ) {
+                    if (!searching) {
+                        item { LargeTitle(stringResource(R.string.music_music), horizontalPadding = NgSpace.s) }
+                        item { MusicTabs(tab, ::selectTab) }
                     }
-                    songRows(s, onPlay = { i -> play(s, i) }, onMore = { actions = it })
-                }
-                MusicTab.ARTISTS -> items(artists, key = { "ar" + it.artist }) { a ->
-                    ListRow(a.artist, subtitle = stringResource(R.string.music_artist_counts, a.albums, a.songs),
-                        leading = { Cover(a.cover, Icons.Outlined.Person, round = true) }, onClick = { onOpenList(MusicList.Artist(a.artist)) })
-                }
-                MusicTab.ALBUMS -> items(albums, key = { "al" + it.album }) { a ->
-                    ListRow(a.album, subtitle = listOfNotNull(a.artist, stringResource(R.string.music_song_count, a.songs)).joinToString(" · "),
-                        leading = { Cover(a.cover, Icons.Outlined.Album) }, onClick = { onOpenList(MusicList.Album(a.album)) })
-                }
-                MusicTab.FOLDERS -> items(folders, key = { "fo" + it.folder }) { f ->
-                    ListRow(f.folder.substringAfterLast('/').ifEmpty { f.folder }, subtitle = stringResource(R.string.music_folder_count, f.folder, f.songs),
-                        leading = { Cover(null, Icons.Outlined.Folder) }, onClick = { onOpenList(MusicList.Folder(f.folder)) })
-                }
-                MusicTab.PLAYLISTS -> {
-                    item { ListRow(stringResource(R.string.music_liked_songs), leading = { Cover(null, Icons.Outlined.Favorite) }, onClick = { onOpenList(MusicList.Liked) }) }
-                    item { ListRow(stringResource(R.string.music_recently_played), leading = { Cover(null, Icons.Outlined.History) }, onClick = { onOpenList(MusicList.Recent) }) }
-                    items(playlists, key = { "pl" + it.id }) { p ->
-                        ListRow(p.name, subtitle = stringResource(R.string.music_item_count, p.count), leading = { Cover(null, Icons.AutoMirrored.Outlined.QueueMusic) }, onClick = { onOpenPlaylist(p.id) })
+                    val s = songs.orEmpty()
+                    if (searching && term.isNotEmpty() && resultCount == 0) {
+                        item {
+                            Column(Modifier.padding(NgSpace.m), horizontalAlignment = Alignment.Start) {
+                                Text(stringResource(R.string.music_no_matching_songs), style = MaterialTheme.typography.titleMedium)
+                                TextButton(onClick = { query = "" }) { Text(stringResource(R.string.music_clear_search)) }
+                            }
+                        }
+                    } else if (!searching && resultCount == 0 && activeTab != MusicTab.PLAYLISTS) {
+                        item {
+                            EmptyState(Icons.Outlined.LibraryMusic, stringResource(R.string.music_no_music_yet),
+                                stringResource(R.string.music_choose_a_folder_to_add_songs_to_your_library)) {
+                                GlassPill(stringResource(R.string.music_add_music_folder), selected = true, onClick = onAddFolder)
+                            }
+                        }
+                    } else when (activeTab) {
+                        MusicTab.SONGS -> {
+                            if (s.isNotEmpty()) item {
+                                Row(Modifier.padding(horizontal = NgSpace.s, vertical = NgSpace.s), horizontalArrangement = Arrangement.spacedBy(NgSpace.s)) {
+                                    GlassPill(stringResource(R.string.music_play), selected = true, icon = Icons.Outlined.PlayArrow, onClick = { play(s, 0) })
+                                    GlassPill(stringResource(R.string.music_shuffle), selected = false, icon = Icons.Outlined.Shuffle, onClick = { play(s, 0, shuffle = true) })
+                                }
+                            }
+                            songRows(s, onPlay = { i -> play(s, i) }, onMore = { actions = it })
+                        }
+                        MusicTab.ARTISTS -> items(artists.orEmpty(), key = { "ar" + it.artist }) { a ->
+                            ListRow(a.artist, subtitle = stringResource(R.string.music_artist_counts, a.albums, a.songs),
+                                leading = { Cover(a.cover, Icons.Outlined.Person, round = true) }, onClick = { onOpenList(MusicList.Artist(a.artist)) })
+                        }
+                        MusicTab.ALBUMS -> items(albums.orEmpty(), key = { "al" + it.album }) { a ->
+                            ListRow(a.album, subtitle = listOfNotNull(a.artist, stringResource(R.string.music_song_count, a.songs)).joinToString(" · "),
+                                leading = { Cover(a.cover, Icons.Outlined.Album) }, onClick = { onOpenList(MusicList.Album(a.album)) })
+                        }
+                        MusicTab.FOLDERS -> items(folders.orEmpty(), key = { "fo" + it.folder }) { f ->
+                            ListRow(f.folder.substringAfterLast('/').ifEmpty { f.folder }, subtitle = stringResource(R.string.music_folder_count, f.folder, f.songs),
+                                leading = { Cover(null, Icons.Outlined.Folder) }, onClick = { onOpenList(MusicList.Folder(f.folder)) })
+                        }
+                        MusicTab.PLAYLISTS -> {
+                            item { ListRow(stringResource(R.string.music_liked_songs), leading = { Cover(null, Icons.Outlined.Favorite) }, onClick = { onOpenList(MusicList.Liked) }) }
+                            item { ListRow(stringResource(R.string.music_recently_played), leading = { Cover(null, Icons.Outlined.History) }, onClick = { onOpenList(MusicList.Recent) }) }
+                            items(playlists.orEmpty(), key = { "pl" + it.id }) { p ->
+                                ListRow(p.name, subtitle = stringResource(R.string.music_item_count, p.count), leading = { Cover(null, Icons.AutoMirrored.Outlined.QueueMusic) }, onClick = { onOpenPlaylist(p.id) })
+                            }
+                        }
                     }
                 }
             }
         }
     }
     actions?.let { SongActionsSheet(it, onDismiss = { actions = null }) }
+}
+
+@Composable
+private fun MusicTabs(tab: MusicTab, onSelect: (MusicTab) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+            .padding(horizontal = NgSpace.s, vertical = NgSpace.s),
+        horizontalArrangement = Arrangement.spacedBy(NgSpace.s),
+    ) {
+        MusicTab.entries.forEach { entry ->
+            GlassPill(stringResource(entry.label), selected = entry == tab, onClick = { onSelect(entry) })
+        }
+    }
 }
 
 fun LazyListScope.songRows(songs: List<MediaEntity>, onPlay: (Int) -> Unit, onMore: (MediaEntity) -> Unit) {

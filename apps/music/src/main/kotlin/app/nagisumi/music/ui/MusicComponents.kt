@@ -132,9 +132,10 @@ internal object Fmt {
 internal fun PlaylistSheet(item: MediaEntity, onDismiss: () -> Unit) {
     val container = LocalContainer.current
     val repo = container.library
-    val lists by remember(repo) { repo.playlists(false) }.collectAsStateWithLifecycle(emptyList())
-    val membership by remember(repo, item.id) { repo.membership(item.id) }
-        .collectAsStateWithLifecycle(emptyList())
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val failure = stringResource(R.string.music_playlist_edit_failed)
+    val lists by remember(container.playlists) { container.playlists.lists() }.collectAsStateWithLifecycle(emptyList())
     var name by rememberSaveable(item.id) { mutableStateOf("") }
     GlassSheet(onDismiss) {
         SheetTitle(stringResource(R.string.music_add_to_playlist))
@@ -157,8 +158,14 @@ internal fun PlaylistSheet(item: MediaEntity, onDismiss: () -> Unit) {
                     val title = name.trim()
                     if (title.isNotEmpty()) {
                         name = ""
-                        container.appScope.launch {
-                            repo.addToPlaylist(repo.createPlaylist(title), item.id)
+                        scope.launch {
+                            try {
+                                container.playlists.add(repo.createPlaylist(title), item.id)
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                android.widget.Toast.makeText(context, failure, android.widget.Toast.LENGTH_SHORT).show()
+                            }
                         }
                     }
                 },
@@ -167,18 +174,22 @@ internal fun PlaylistSheet(item: MediaEntity, onDismiss: () -> Unit) {
         }
         LazyColumn(Modifier.heightIn(max = NgSpace.xxl * 10)) {
             items(lists, key = { it.id }) { playlist ->
-                val included = playlist.id in membership
                 SettingsRow(
                     title = playlist.name,
                     subtitle = stringResource(R.string.music_item_count, playlist.count),
                     icon = Icons.AutoMirrored.Outlined.PlaylistPlay,
                     onClick = {
-                        container.appScope.launch {
-                            if (included) repo.removeFromPlaylist(playlist.id, item.id)
-                            else repo.addToPlaylist(playlist.id, item.id)
+                        scope.launch {
+                            try {
+                                container.playlists.add(playlist.id, item.id)
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                android.widget.Toast.makeText(context, failure, android.widget.Toast.LENGTH_SHORT).show()
+                            }
                         }
                     },
-                    trailing = if (included) ({ Icon(Icons.Outlined.Check, null) }) else null,
+                    trailing = { Icon(Icons.Outlined.Add, stringResource(R.string.music_playlist_add_one)) },
                 )
             }
         }

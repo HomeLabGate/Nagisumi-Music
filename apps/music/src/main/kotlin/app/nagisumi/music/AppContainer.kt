@@ -44,6 +44,7 @@ class AppContainer(context: Context) {
         BuildConfig.VERSION_NAME,
         library::addMusicServerSource,
     )
+    internal val playlists = MusicPlaylists(context, library)
     val music = MusicPlayer(context, appScope, library)
     val playback = Playback(context, http, auth, RemoteStorage(accounts))
 }

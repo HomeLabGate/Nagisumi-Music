@@ -138,7 +138,7 @@ internal fun MusicRoot(
                 arguments = listOf(navArgument("id") { type = NavType.LongType }),
             ) { entry ->
                 val id = entry.arguments?.getLong("id") ?: return@composable
-                PlaylistSongsScreen(id, back, player)
+                SavedPlaylistScreen(id, back, player)
             }
             composable("player") { PlayerScreen(back) }
             composable("servers") { MusicServersScreen(container, back) }
@@ -167,39 +167,6 @@ internal fun MusicRoot(
         }
         if (externalAudio != null) ExternalAudioDialog(externalAudio, onCloseExternal)
     }
-}
-
-@Composable
-private fun PlaylistSongsScreen(id: Long, onBack: () -> Unit, onOpenPlayer: () -> Unit) {
-    val container = LocalContainer.current
-    val library = container.library
-    val list by remember(id) { library.playlist(id) }.collectAsStateWithLifecycle(null)
-    val items by remember(id) { library.playlistItems(id, false) }
-        .collectAsStateWithLifecycle(emptyList())
-    val songs = items.filter { it.kind == MediaKind.AUDIO.id }
-    val title = list?.name ?: stringResource(R.string.music_playlists)
-    val scroll = rememberLazyListState()
-    val collapsed by scroll.collapsedState()
-    var actions by remember { mutableStateOf<app.nagisumi.core.media.data.db.MediaEntity?>(null) }
-    GlassScreen(title, collapsed, onBack = onBack, overlay = {
-        MiniPlayer(
-            onOpen = onOpenPlayer,
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
-        )
-    }) { modifier ->
-        LazyColumn(
-            modifier.padding(horizontal = NgSpace.m),
-            state = scroll,
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                    + NgSpace.xxl * 3,
-            ),
-        ) {
-            item { LargeTitle(title) }
-            songRows(songs, { container.music.play(songs, it) }, { actions = it })
-        }
-    }
-    actions?.let { item -> SongActionsSheet(item, onDismiss = { actions = null }) }
 }
 
 @Composable
